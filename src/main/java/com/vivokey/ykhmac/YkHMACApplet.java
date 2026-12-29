@@ -101,14 +101,15 @@ public class YkHMACApplet extends Applet implements ExtendedLength
 			hmacSha1 = Signature.getInstance(
 			    Signature.ALG_HMAC_SHA1, false);
 
+			// buildKey() length is in bits; the slot key is 64 bytes.
 			Key k = KeyBuilder.buildKey(
 			    KeyBuilder.TYPE_HMAC_TRANSIENT_RESET,
-			    KeyBuilder.LENGTH_HMAC_SHA_1_BLOCK_64,
+			    (short)(64 * 8),
 			    false);
 			hmacKey = (HMACKey)k;
 		} catch (CryptoException e) {
-			if (e.getReason() != CryptoException.NO_SUCH_ALGORITHM)
-				throw (e);
+			hmacSha1 = null;
+			hmacKey = null;
 		}
 	}
 
@@ -251,9 +252,7 @@ public class YkHMACApplet extends Applet implements ExtendedLength
 
 		if (slot.read(buffer, apdu.getOffsetCdata(), lc)) {
 			pgmSeq++;
-			if (hmacSha1 == null) {
-				slot.computePads();
-			}
+			slot.computePads();
 		}
 
 		handleStatus(apdu);
@@ -270,7 +269,7 @@ public class YkHMACApplet extends Applet implements ExtendedLength
 		}
 
 		byte i;
-		short lc, hn, le;
+		short lc, hn = 0, le = 0;
 
 		lc = apdu.setIncomingAndReceive();
 		if (lc != (short)(buffer[ISO7816.OFFSET_LC] & 0x00FF)) {
@@ -295,7 +294,21 @@ public class YkHMACApplet extends Applet implements ExtendedLength
 			}
 		}
 
-		if (hmacSha1 == null) {
+		boolean usedNativeHmac = false;
+		if (hmacSha1 != null && hmacKey != null) {
+			try {
+				hmacKey.setKey(slot.key, (short)0,
+				    (short)slot.key.length);
+				hmacSha1.init(hmacKey, Signature.MODE_SIGN);
+				hn = hmacSha1.sign(buffer, apdu.getOffsetCdata(),
+				    lc, hmacBuf, (short)0);
+				usedNativeHmac = true;
+			} catch (CryptoException e) {
+				usedNativeHmac = false;
+			}
+		}
+
+		if (!usedNativeHmac) {
 			Util.arrayCopyNonAtomic(slot.ipad, (short)0,
 			    hmacBuf, (short)0, (short)64);
 			Util.arrayCopyNonAtomic(buffer, apdu.getOffsetCdata(),
@@ -315,12 +328,6 @@ public class YkHMACApplet extends Applet implements ExtendedLength
 			    buffer, (short)0);
 
 		} else {
-			hmacKey.setKey(slot.key, (short)0,
-			    (short)slot.key.length);
-			hmacSha1.init(hmacKey, Signature.MODE_SIGN);
-			hn = hmacSha1.sign(buffer, apdu.getOffsetCdata(),
-			    lc, hmacBuf, (short)0);
-
 			le = apdu.setOutgoing();
 			Util.arrayCopyNonAtomic(hmacBuf, (short)0, buffer,
 			    (short)0, hn);
